@@ -1,18 +1,25 @@
-from importlib.metadata import pass_none
-
-impor sqlite3
-from .modelos import Tarea, Proyecto
+import sqlite3
+from modelos import Tarea, Proyecto
 import os
 
 DATABASE_NAME = 'tareas.db'
 
 
-def get_connetion(): #establece la conexion con la DB
+def get_connection():
+    """
+    Establece conexión con la base de datos SQLite
+    y permite acceder a columnas por nombre.
+    """
     conn = sqlite3.connect(DATABASE_NAME)
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def crear_tablas():
+    """
+    Crea las tablas necesarias si no existen
+    e inserta el proyecto por defecto.
+    """
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -42,41 +49,131 @@ def crear_tablas():
         )
     """)
 
+    # Proyecto por defecto
     try:
-        cursor.execute(
-            "INSERT INTO proyectos (id, nombre, descripcion, estado) VALUES (0, 'Tareas Generales', 'Tareas sin clasificar', 'Activo')")
-    except sqlite3.IntegrityError: # si ya existe la fila
-        pass
+        cursor.execute("""
+            INSERT INTO proyectos (id, nombre, descripcion, estado)
+            VALUES (0, 'Tareas Generales', 'Tareas sin clasificar', 'Activo')
+        """)
+    except sqlite3.IntegrityError:
+        pass  # ya existe
 
     conn.commit()
-    conn.close() # IMPORTANTISIMO CERRAR LA CONEXION CON LA DB
-
+    conn.close()
 
 
 class DBManager:
-    def __init__(self): #crea las tablas
+    """
+    Clase encargada de manejar todas las operaciones
+    contra la base de datos.
+    """
+
+    def __init__(self):
         crear_tablas()
 
-    def crear_tarea(self, tarea: Tarea) -> Tarea: #importante especificar que tarea es un objeto de la clase Tarea para que siga la estructura
-        conn = get_connetion()
-        cursor = conn.cursor() # nos sirve para ejecutar comandos SQL
+    def crear_tarea(self, tarea: Tarea) -> Tarea:
+        """
+        Inserta una tarea en la base de datos
+        y devuelve la tarea con su ID asignado.
+        """
+        conn = get_connection()
+        cursor = conn.cursor()
 
-        cursor.excute('''
-            INSERT INTO tareas(titulo, descripcion, fecha_creacion, fecha_limite, prioridad, estado, proyecto_id)
-            VALUES(?, ?, ?, ?, ?, ?, ?) 
-        ''') (tarea._titulo, tarea._descripcion, tarea._fecha_creacion, tarea._fecha_limite, tarea._prioridad, tarea._estado, tarea._proyecto_id))
-            # los signos de "?" son (place holders) para que se puedan pasar valores se usa para prevenir ataques SQL injections, un place holder por atributo
-            # y se pasan los valores como una tupla separada, osea (tarea._titulo, tarea._descripcion, t...
+        cursor.execute("""
+            INSERT INTO tareas (
+                titulo, descripcion, fecha_creacion,
+                fecha_limite, prioridad, estado, proyecto_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            tarea._titulo,
+            tarea._descripcion,
+            tarea._fecha_creacion,
+            tarea._fecha_limite,
+            tarea._prioridad,
+            tarea._estado,
+            tarea._proyecto_id
+        ))
 
-        tarea.id = cursor.lastrowid # el id de la tarea es el id de la ultima fila insertada en la tabla
+        tarea.id = cursor.lastrowid # devuelve el ID asignado de la ultima fila
         conn.commit()
         conn.close()
         return tarea
 
     def obtener_proyectos(self):
-        conn = get_connetion()
+        """
+        Obtiene todos los proyectos de la base de datos.
+        """
+        conn = get_connection()
         cursor = conn.cursor()
 
         cursor.execute("SELECT * FROM proyectos")
-        filas = cursor.fetchall() # rellena
+        filas = cursor.fetchall()
         conn.close()
+
+        return [
+            Proyecto(
+                id=fila['id'],
+                nombre=fila['nombre'],
+                descripcion=fila['descripcion'],
+                estado=fila['estado']
+            )
+            for fila in filas
+        ]
+
+    def obtener_tareas(self, estado=None):
+        """
+        Obtiene tareas, opcionalmente filtradas por estado.
+        """
+        conn = get_connection()
+        cursor = conn.cursor()
+
+        sql = "SELECT * FROM tareas"
+        params = []
+
+        if estado:
+            sql += " WHERE estado = ?"
+            params.append(estado)
+
+        sql += " ORDER BY fecha_limite ASC"
+
+        cursor.execute(sql, params)
+        filas = cursor.fetchall()
+        conn.close()
+
+        tareas = []
+        for fila in filas:
+            tareas.append(Tarea(
+                id=fila['id'],
+                titulo=fila['titulo'],
+                descripcion=fila['descripcion'],
+                fecha_limite=fila['fecha_limite'],
+                prioridad=fila['prioridad'],
+                estado=fila['estado'],
+                proyecto_id=fila['proyecto_id']
+            ))
+
+        return tareas
+
+if __name__ == '__main__':
+    # Bloque de prueba para la clase
+    if os.path.exists(DATABASE_NAME):
+        os.remove(DATABASE_NAME)
+        print(f"Base de datos {DATABASE_NAME} eliminada.")
+
+    crear_tablas()
+    print(
+        f"Base de datos {DATABASE_NAME} y tablas inicializadas correctamente.")
+
+    # Prueba del CRUD (CREATE)
+    manager = DBManager()
+    tarea_prueba = Tarea(
+        titulo="Completar Ejercicio de CRUD",
+        fecha_limite="2025-10-30",
+        prioridad="Alta",
+        proyecto_id=0,
+        descripcion="Implementar el módulo database.py"
+    )
+
+    tarea_creada = manager.crear_tarea(tarea_prueba)
+    print(f"Tarea creada y ID asignado: {tarea_creada.id}")
